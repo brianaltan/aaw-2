@@ -1,0 +1,88 @@
+x-app-base: &app-base
+  build:
+    context: .
+  working_dir: /app
+  environment:
+    PYTHONUNBUFFERED: "1"
+
+services:
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    container_name: tugas-workload-rabbitmq
+    ports:
+      - "5673:5672"
+      - "15673:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "check_port_connectivity"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: tugas-workload-postgres
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_DB: order_processing
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d order_processing"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  consumer:
+    <<: *app-base
+    container_name: tugas-workload-consumer
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    command:
+      - python
+      - consumer.py
+      - --host
+      - rabbitmq
+      - --port
+      - "5672"
+      - --db-host
+      - postgres
+      - --db-port
+      - "5432"
+
+  producer:
+    <<: *app-base
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    entrypoint:
+      - python
+      - producer.py
+      - --host
+      - rabbitmq
+      - --port
+      - "5672"
+
+  demo-publisher:
+    <<: *app-base
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    command:
+      - python
+      - publish_demo_orders.py
+      - --host
+      - rabbitmq
+      - --port
+      - "5672"
+
+volumes:
+  postgres_data:
